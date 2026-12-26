@@ -27,6 +27,7 @@
     <Reference Include="$(RefDir)/interop/KingArt.Utils.Public.dll" Private="false" />
     <Reference Include="$(RefDir)/interop/KingArt.GameCore.Public.dll" Private="false" />
     <Reference Include="$(RefDir)/interop/KingArt.GameCore.Internal.dll" Private="false" />
+    <Reference Include="$(RefDir)/interop/Assembly-CSharp.dll" Private="false" />
     <Reference Include="$(RefDir)/interop/UnityEngine.CoreModule.dll" Private="false" />
   </ItemGroup>
   <Target Name="ValidateRefDir" BeforeTargets="ResolveAssemblyReferences" Condition="'$(RefDir)' == ''">

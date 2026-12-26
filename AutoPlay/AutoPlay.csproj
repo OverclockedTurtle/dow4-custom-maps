@@ -23,6 +23,7 @@
     <Reference Include="$(RefDir)/interop/Il2CppSystem.dll" Private="false" />
     <Reference Include="$(RefDir)/interop/Il2CppSystem.Core.dll" Private="false" />
     <Reference Include="$(RefDir)/interop/Newtonsoft.Json.dll" Private="false" />
+    <Reference Include="$(RefDir)/interop/Dow4.ListWrapper.dll" Private="false" />
     <Reference Include="$(RefDir)/interop/KingArt.BattleLib.Public.dll" Private="false" />
     <Reference Include="$(RefDir)/interop/KingArt.MessageStream.Public.dll" Private="false" />
     <Reference Include="$(RefDir)/interop/KingArt.Utils.Public.dll" Private="false" />

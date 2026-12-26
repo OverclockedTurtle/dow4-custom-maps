@@ -27,6 +27,7 @@ namespace DoW4AutoPlay
     ///                              "lobby" goes the way the skirmish menu does (builds the lobby, then starts),
     ///                              and logs what every slot in the lobby is set to
     ///     "difficulty": {"7": 0},  lobby mode: AI difficulty per slot (0 very easy .. 4 very hard)
+    ///     "campaign": "campaign_x",  start this campaign from the campaign screen and press Continue on result screens
     ///     "start": true,           lobby mode: false = open the lobby screen, screenshot it (shots/lobby.png)
     ///                              and quit without playing
     ///     "seconds": 120,          how long to let the match run before quitting (0 = until told to quit)
@@ -96,6 +97,7 @@ namespace DoW4AutoPlay
                 Run.MaxSeconds = r.TryGetProperty("maxSeconds", out var m) ? m.GetDouble() : 1800;
                 Run.ShotEvery = r.TryGetProperty("shotEvery", out var e) ? e.GetDouble() : 20;
                 Run.Lobby = r.TryGetProperty("mode", out var mode) && mode.GetString() == "lobby";
+                Run.Campaign = r.TryGetProperty("campaign", out var camp) ? camp.GetString() : null;
                 Run.StartMatch = !r.TryGetProperty("start", out var st) || st.GetBoolean();
                 if (r.TryGetProperty("difficulty", out var diffs))
                 {
@@ -196,6 +198,12 @@ namespace DoW4AutoPlay
             {
                 var results = typeof(Assets.Code.Gameplay.GameResultService);
                 h.Patch(AccessTools.Method(results, "HandleGameFinished"), prefix: new HarmonyMethod(typeof(Run), nameof(Run.GameFinished)));
+                if (Run.Campaign != null)
+                {
+                    h.Patch(AccessTools.Method(typeof(KingArt.UI.ViewModels.MatchResultViewModel), "SetUpButtonStates"),
+                        postfix: new HarmonyMethod(typeof(Run), nameof(Run.ResultsOpened)));
+                }
+
                 h.Patch(AccessTools.Method(results, "NavigateToResult"), prefix: new HarmonyMethod(typeof(Run), nameof(Run.ResultScreen)));
             }
             catch (Exception e)
@@ -228,6 +236,65 @@ namespace DoW4AutoPlay
     internal static class Run
     {
         internal static string Dir, Scenario;
+
+        /// <summary>Id of a campaign to start through the campaign screen; its missions are then clicked through.</summary>
+        internal static string Campaign;
+        static KingArt.UI.ViewModels.MatchResultViewModel _results;
+        static double _resultsAt = -1;
+        static int _missionsDone;
+
+        public static void ResultsOpened(KingArt.UI.ViewModels.MatchResultViewModel __instance)
+        {
+            _results = __instance;
+            _resultsAt = Now;
+        }
+
+        /// <summary>Campaign runs: presses Continue on every result screen, which is what leads to the next mission.</summary>
+        static void StepCampaign(double now)
+        {
+            if (Campaign == null || _results == null || _resultsAt < 0 || now - _resultsAt < 14)
+            {
+                return;
+            }
+
+            _resultsAt = -1;
+            _missionsDone++;
+            Shot("result" + _missionsDone);
+            try
+            {
+                foreach (var name in new[] { "_continueButton", "_returnToMenuButton", "_playAgainButton", "_openSaveGamesButton" })
+                {
+                    var b = (KingArt.UI.DataBindingItems.MainMenuNavigation.MenuButtonViewModel)typeof(KingArt.UI.ViewModels.MatchResultViewModel)
+                        .GetProperty(name).GetValue(_results);
+                    Note("campaign: result screen " + _missionsDone + ": " + name + (b == null ? " missing" : " visible " + b.IsVisible + ", usable " + b.IsInteractable));
+                }
+
+                _results._continueButton.OnClick();
+                Note("campaign: continue pressed");
+            }
+            catch (Exception e)
+            {
+                Note("campaign: continue failed: " + e.Message);
+            }
+        }
+
+        static void StartCampaign()
+        {
+            try
+            {
+                var manager = ServiceLocator.GetService<Assets.Code.Campaign.CampaignManager>();
+                var config = manager.GetCampaignConfig(Campaign);
+                Note("campaign: " + manager.CampaignConfigs.Count + " known; " + Campaign + (config == null ? " NOT FOUND" : " has " + config.Entries.Count + " missions"));
+                if (config != null)
+                {
+                    manager.InitializeNewCampaign(config, KingArt.BattleLib.Config.GameDifficulty.Normal);
+                }
+            }
+            catch (Exception e)
+            {
+                Note("campaign: could not start: " + e);
+            }
+        }
         internal static double Seconds, MaxSeconds, ShotEvery, ViewsAt, EditorAt = -1;
         internal static bool EditorSave, EditorClose, EditorEdit, UntilFinished, TickStatsWanted, Fast;
         internal static double Speed = 1;
@@ -1265,7 +1332,34 @@ namespace DoW4AutoPlay
                         return;
                     }
 
-                    if (string.IsNullOrEmpty(Scenario))
+                    if (Campaign != null)
+                    {
+                        // title screen, main menu, campaign screen (one picture), then the campaign itself
+                        if (_lobbyStep == 0)
+                        {
+                            _lobbyStep = 1;
+                            _stepTime = now;
+                            PressStart();
+                        }
+                        else if (_lobbyStep == 1 && now - _stepTime > 12)
+                        {
+                            _lobbyStep = 2;
+                            _stepTime = now;
+                            Navigate("CampaignSelection", null);
+                        }
+                        else if (_lobbyStep == 2 && now - _stepTime > 8)
+                        {
+                            Shot("campaigns");
+                            _lobbyStep = 3;
+                            _stepTime = now;
+                        }
+                        else if (_lobbyStep == 3 && now - _stepTime > 2)
+                        {
+                            StartCampaign();
+                            Go(Phase.Running, "campaign " + Campaign);
+                        }
+                    }
+                    else if (string.IsNullOrEmpty(Scenario))
                     {
                         Go(Phase.Running, "no scenario asked for; staying in the menu");
                     }
@@ -1427,6 +1521,7 @@ namespace DoW4AutoPlay
 
                     StepViews(now);
                     StepEditor(now);
+                    StepCampaign(now);
                     if (now > _nextScreenCheck)
                     {
                         _nextScreenCheck = now + 2;

@@ -2,7 +2,6 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
-using System.Text.RegularExpressions;
 using BepInEx;
 using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP;
@@ -14,7 +13,7 @@ using NJ = Newtonsoft.Json;
 namespace DoW4ScenarioDump
 {
     /// <summary>
-    /// One-shot data dump: writes every scenario, battlefield and (skirmish/multiplayer) battle plan config to JSON
+    /// One-shot data dump: writes every scenario, battlefield and battle plan config, and the battle plans' dialogs and timelines, to JSON
     /// under BepInEx/dumps/ScenarioDump, using the game's own loader and serializer settings. Read-only: it never
     /// calls a Save* method and changes no game state. Runs once, at the main menu, then stays idle. Delete
     /// BepInEx/dumps/ScenarioDump/DONE to dump again (after a game update, for example).
@@ -59,10 +58,6 @@ namespace DoW4ScenarioDump
         static double _nextAttempt = FirstAttemptSeconds;
         static int _attempts;
         static bool _finished;
-
-        // Campaign missions carry large scripted battle plans; only skirmish/multiplayer plans are wanted here.
-        static readonly Regex WantedPlan = new Regex(@"(^|_)(mp|skirmish)_|_\d+p(_|$)|_\d+pffa|ffa|laststand|wavedefense",
-            RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         public static void Tick()
         {
@@ -121,6 +116,52 @@ namespace DoW4ScenarioDump
             }
 
             return name;
+        }
+
+        /// <summary>The dialogs a battle plan's PlayDialogLine actions and timelines name (speaker and text keys).</summary>
+        static int Dialogs(string plan)
+        {
+            var list = BattleSerializationUtil.GetDialogConfigs(plan);
+            if (list == null || list.Count == 0)
+            {
+                return 0;
+            }
+
+            var dir = Path.Combine(OutDir, "dialogs", Safe(plan));
+            Directory.CreateDirectory(dir);
+            for (var i = 0; i < list.Count; i++)
+            {
+                File.WriteAllText(Path.Combine(dir, Safe(list[i].Identifier) + ".json"), Json(list[i]));
+            }
+
+            return list.Count;
+        }
+
+        /// <summary>The camera, dialog and action timelines (cutscenes) of a battle plan, as the game's own files.</summary>
+        static int Timelines(string plan)
+        {
+            var paths = KingArt.ScriptingEditor.ScriptingSerializationUtil.GetStagedSequenceConfigPaths(plan);
+            if (paths == null)
+            {
+                return 0;
+            }
+
+            var list = new Il2CppSystem.Collections.Generic.List<string>(paths);
+            for (var i = 0; i < list.Count; i++)
+            {
+                var path = list[i];
+                var dir = Path.Combine(OutDir, "timelines", Safe(plan));
+                Directory.CreateDirectory(dir);
+                var cut = Math.Max(path.LastIndexOf('\\'), path.LastIndexOf('/'));
+                if (i == 0)
+                {
+                    Progress("  timelines at " + path);
+                }
+
+                File.WriteAllText(Path.Combine(dir, Safe(path.Substring(cut + 1))), KingArt.GameCore.Utils.FileUtil.ReadAllText(path));
+            }
+
+            return list.Count;
         }
 
         static bool Run()
@@ -201,8 +242,8 @@ namespace DoW4ScenarioDump
 
             Progress("battlefields done: " + bfOk + " ok, " + bfBad + " failed");
 
-            // ---- battle plans (skirmish / multiplayer only)
-            int bpOk = 0, bpBad = 0, bpSkipped = 0;
+            // ---- battle plans (campaign missions included) and their dialogs
+            int bpOk = 0, bpBad = 0, dialogs = 0, timelines = 0;
             try
             {
                 var plans = BattleSerializationUtil.GetAllBattlePlanConfigNames();
@@ -211,12 +252,6 @@ namespace DoW4ScenarioDump
                 {
                     var id = plans[i];
                     list.Append(id).Append('\n');
-                    if (!WantedPlan.IsMatch(id))
-                    {
-                        bpSkipped++;
-                        continue;
-                    }
-
                     try
                     {
                         Progress("battleplan " + id);
@@ -229,6 +264,8 @@ namespace DoW4ScenarioDump
 
                         File.WriteAllText(Path.Combine(OutDir, "battleplans", Safe(id) + ".json"), Json(plan));
                         bpOk++;
+                        dialogs += Dialogs(id);
+                        timelines += Timelines(id);
                     }
                     catch (Exception e)
                     {
@@ -244,7 +281,7 @@ namespace DoW4ScenarioDump
                 Progress("battleplans FAILED: " + e.GetType().Name + ": " + e.Message);
             }
 
-            Progress("battleplans done: " + bpOk + " ok, " + bpBad + " failed, " + bpSkipped + " skipped (campaign)");
+            Progress("battleplans done: " + bpOk + " ok, " + bpBad + " failed; dialogs " + dialogs + ", timelines " + timelines);
             File.WriteAllText(Path.Combine(OutDir, "DONE"),
                 "scenarios " + ok + "/" + names.Count + ", battlefields " + bfOk + ", battleplans " + bpOk + "\n");
             Plugin.L.LogInfo("Scenario dump finished: scenarios " + ok + "/" + names.Count + ", battlefields " + bfOk

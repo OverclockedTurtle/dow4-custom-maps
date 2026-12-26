@@ -101,6 +101,7 @@ namespace DoW4CustomMaps
             {
                 var files = typeof(KingArt.GameCore.Utils.FileUtil);
                 Patch(h, files, "Exists", null, nameof(Hooks.FileExistsPostfix));
+                Patch(h, files, "DirectoryExists", null, nameof(Hooks.FolderExistsPostfix));
                 Patch(h, files, "ReadAllText", nameof(Hooks.FileReadPrefix), null);
                 Patch(h, files, "GetFiles", null, nameof(Hooks.FileListPostfix));
             }
@@ -210,6 +211,9 @@ namespace DoW4CustomMaps
     internal static class Maps
     {
         internal static readonly Dictionary<string, Map> All = new Dictionary<string, Map>(StringComparer.Ordinal);
+
+        /// <summary>Texts a pack brings for its own keys (objectives, dialog lines, messages): lower-case key -> text.</summary>
+        internal static readonly Dictionary<string, string> Texts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Extra config files: normalized path below the config root -> file.</summary>
         internal static readonly Dictionary<string, ExtraFile> Files = new Dictionary<string, ExtraFile>(StringComparer.Ordinal);
@@ -498,6 +502,15 @@ namespace DoW4CustomMaps
                             m.Description = d.GetString();
                         }
 
+                        // "texts": the pack's own text keys (a scripted mission's objectives, dialog lines and messages).
+                        if (doc.RootElement.TryGetProperty("texts", out var texts))
+                        {
+                            foreach (var text in texts.EnumerateObject())
+                            {
+                                Texts[text.Name] = text.Value.GetString();
+                            }
+                        }
+
                         // "art" names the scenario whose pictures to use; by default the map this one was made from.
                         if (doc.RootElement.TryGetProperty("art", out var a) || doc.RootElement.TryGetProperty("source", out a))
                         {
@@ -616,7 +629,18 @@ namespace DoW4CustomMaps
         /// <summary>Tells the game a text exists for keys built from a custom map's id (answered by LocalizePostfix).</summary>
         public static void HasKeyPostfix(string key, ref bool __result)
         {
-            if (__result || key == null || key.Length < 12)
+            if (__result || key == null)
+            {
+                return;
+            }
+
+            if (Maps.Texts.ContainsKey(key))
+            {
+                __result = true;
+                return;
+            }
+
+            if (key.Length < 12)
             {
                 return;
             }
@@ -837,6 +861,25 @@ namespace DoW4CustomMaps
             if (!__result && Maps.Files.TryGetValue(Maps.Normalize(path), out var file) && Maps.Ensure(file, path))
             {
                 __result = true;
+            }
+        }
+
+        /// <summary>A folder that only custom maps have files in (a mission's Dialog folder) exists too.</summary>
+        public static void FolderExistsPostfix(string directory, ref bool __result)
+        {
+            if (__result)
+            {
+                return;
+            }
+
+            var dir = Maps.Normalize(directory) + "/";
+            foreach (var key in Maps.Files.Keys)
+            {
+                if (key.StartsWith(dir, StringComparison.Ordinal))
+                {
+                    __result = true;
+                    return;
+                }
             }
         }
 
@@ -1076,6 +1119,13 @@ namespace DoW4CustomMaps
         /// </summary>
         public static void LocalizePostfix(string key, ref string __result)
         {
+            if (key != null && Maps.Texts.TryGetValue(key, out var own))
+            {
+                Diag.LogFew("text:" + key, "'" + key + "' -> '" + own + "'", 1);
+                __result = own;
+                return;
+            }
+
             if (key == null || key.Length < 12)
             {
                 return;
