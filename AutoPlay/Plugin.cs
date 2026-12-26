@@ -200,6 +200,11 @@ namespace DoW4AutoPlay
                 h.Patch(AccessTools.Method(results, "HandleGameFinished"), prefix: new HarmonyMethod(typeof(Run), nameof(Run.GameFinished)));
                 if (Run.Campaign != null)
                 {
+                    // The test copy has two of the game's map sets; the menu preloads a painter scene from a third and
+                    // never opens without it. Skipped only where that map set is missing, and only in campaign tests.
+                    h.Patch(AccessTools.Method(typeof(Assets.Code.ArmyPainter.ArmyPainterSceneManager), "PreloadArmyPainterScene"),
+                        prefix: new HarmonyMethod(typeof(Run), nameof(Run.PainterScene)));
+
                     h.Patch(AccessTools.Method(typeof(KingArt.UI.ViewModels.MatchResultViewModel), "SetUpButtonStates"),
                         postfix: new HarmonyMethod(typeof(Run), nameof(Run.ResultsOpened)));
                 }
@@ -252,7 +257,7 @@ namespace DoW4AutoPlay
         /// <summary>Campaign runs: presses Continue on every result screen, which is what leads to the next mission.</summary>
         static void StepCampaign(double now)
         {
-            if (Campaign == null || _results == null || _resultsAt < 0 || now - _resultsAt < 14)
+            if (Campaign == null || _results == null || _resultsAt < 0 || now - _resultsAt < Pause(14, 4))
             {
                 return;
             }
@@ -275,6 +280,62 @@ namespace DoW4AutoPlay
             catch (Exception e)
             {
                 Note("campaign: continue failed: " + e.Message);
+            }
+        }
+
+        public static bool PainterScene(ref Il2CppSystem.Threading.Tasks.Task __result)
+        {
+            if (Directory.Exists(Path.Combine(Paths.GameRootPath, "..", "biomes", "Highlands")))
+            {
+                return true;
+            }
+
+            Note("painter scene: not in this copy, preload skipped");
+            __result = Il2CppSystem.Threading.Tasks.Task.CompletedTask;
+            return false;
+        }
+
+        static double _nextGroups;
+        static string _groupsLook;
+
+        /// <summary>Missions: which named script groups still have members (what "group is dead" conditions look at).</summary>
+        static void StepGroups(double now)
+        {
+            if (Lobby || now < _nextGroups)
+            {
+                return;
+            }
+
+            _nextGroups = now + 5;
+            try
+            {
+                var plan = KingArt.BattleLib.Battle.Instance == null ? null : KingArt.BattleLib.Battle.BattlePlanSystem;
+                var groups = plan?.GetAllScriptGroups();
+                if (groups == null)
+                {
+                    return;
+                }
+
+                var look = "";
+                foreach (var pair in groups)
+                {
+                    var g = pair.Value;
+                    if (g != null && g.SUID >= 1000000 && g.HasHadMembers)
+                    {
+                        look += " " + g.Identifier + "=" + g.MemberEntityIds.Count;
+                    }
+                }
+
+                if (look != _groupsLook && look.Length > 0 && look.Length < 600)
+                {
+                    _groupsLook = look;
+                    Note("groups:" + look);
+                }
+            }
+            catch (Exception e)
+            {
+                _nextGroups = double.MaxValue;
+                Note("groups: not readable: " + e.Message);
             }
         }
 
@@ -1341,13 +1402,13 @@ namespace DoW4AutoPlay
                             _stepTime = now;
                             PressStart();
                         }
-                        else if (_lobbyStep == 1 && now - _stepTime > 12)
+                        else if (_lobbyStep == 1 && now - _stepTime > Pause(12, 3))
                         {
                             _lobbyStep = 2;
                             _stepTime = now;
                             Navigate("CampaignSelection", null);
                         }
-                        else if (_lobbyStep == 2 && now - _stepTime > 8)
+                        else if (_lobbyStep == 2 && now - _stepTime > Pause(8, 4))
                         {
                             Shot("campaigns");
                             _lobbyStep = 3;
@@ -1501,6 +1562,12 @@ namespace DoW4AutoPlay
                     else if (_task == null || _task.IsCompleted)
                     {
                         var result = Describe(_task);
+                        if (result.StartsWith("FAILED"))
+                        {
+                            Go(Phase.Quitting, _taskName + " -> " + result);
+                            break;
+                        }
+
                         Go(Phase.Running, _taskName + " -> " + result);
                         Loaded();
                         _nextShot = now + 3;
@@ -1522,6 +1589,7 @@ namespace DoW4AutoPlay
                     StepViews(now);
                     StepEditor(now);
                     StepCampaign(now);
+                    StepGroups(now);
                     if (now > _nextScreenCheck)
                     {
                         _nextScreenCheck = now + 2;
