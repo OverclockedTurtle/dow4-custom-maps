@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Applies mission patches outside the game and compares them with the compiled missions.
+       Usage: missioncheck DUMP PATCHES FULL: folders; writes the canvas fingerprint into each patch.json. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../CustomMaps/MapBuilder.cs" />
+    <Compile Include="../../CustomMaps/MissionPatch.cs" />
+  </ItemGroup>
+</Project>

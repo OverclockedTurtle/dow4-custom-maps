@@ -333,7 +333,7 @@ namespace DoW4CustomMaps
             "Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve",
         };
 
-        static readonly JsonDocumentOptions DocOptions = new JsonDocumentOptions { MaxDepth = 256 };
+        internal static readonly JsonDocumentOptions DocOptions = new JsonDocumentOptions { MaxDepth = 256 };
 
         static readonly JsonWriterOptions WriterOptions = new JsonWriterOptions
         {
@@ -1013,7 +1013,7 @@ namespace DoW4CustomMaps
             return node as JsonObject ?? throw new RecipeException("the " + what + " is not a JSON object");
         }
 
-        static string ToJson(JsonNode node)
+        internal static string ToJson(JsonNode node)
         {
             if (node == null)
             {

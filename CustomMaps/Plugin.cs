@@ -195,6 +195,9 @@ namespace DoW4CustomMaps
         /// <summary>Set for maps that are built from the game's own data at startup.</summary>
         internal Recipe Recipe;
         internal ExtraFile TemplateFile;
+
+        /// <summary>Set for scripted missions that come as changes to one of the game's own missions.</summary>
+        internal MissionPatch Patch;
     }
 
     /// <summary>A file shown to the game as part of its config tree.</summary>
@@ -336,33 +339,63 @@ namespace DoW4CustomMaps
             }
         }
 
-        /// <summary>Builds a recipe map's three configs (as JSON text) from the game's own copy of the source map.</summary>
-        static void BuildFromRecipe(Map m)
+        /// <summary>The game's own scenario, battlefield and battle plan of a map, as JSON text.</summary>
+        static string[] GameMap(string id)
         {
-            var r = m.Recipe;
             var settings = BattleSerializationUtil.SerializerSettings;
             ScenarioConfig scenario;
             BattlefieldConfig battlefield;
             BattlePlanConfig plan;
             try
             {
-                scenario = BattleSerializationUtil.LoadScenarioConfig(r.Source, true, true);
-                battlefield = BattleSerializationUtil.LoadBattlefieldConfig(r.Source, true, true);
-                plan = BattleSerializationUtil.LoadBattlePlanConfig(r.Source);
+                scenario = BattleSerializationUtil.LoadScenarioConfig(id, true, true);
+                battlefield = BattleSerializationUtil.LoadBattlefieldConfig(id, true, true);
+                plan = BattleSerializationUtil.LoadBattlePlanConfig(id);
             }
             catch (Exception e)
             {
-                throw new RecipeException("the game's map '" + r.Source + "' could not be loaded: " + e.Message);
+                throw new RecipeException("the game's map '" + id + "' could not be loaded: " + e.Message);
             }
 
             if (scenario == null || battlefield == null || plan == null)
             {
-                throw new RecipeException("this version of the game has no map '" + r.Source + "'");
+                throw new RecipeException("this version of the game has no map '" + id + "'");
             }
 
-            var s = NJ.JsonConvert.SerializeObject(scenario, NJ.Formatting.None, settings);
-            var b = NJ.JsonConvert.SerializeObject(battlefield, NJ.Formatting.None, settings);
-            var p = NJ.JsonConvert.SerializeObject(plan, NJ.Formatting.None, settings);
+            return new[] { NJ.JsonConvert.SerializeObject(scenario, NJ.Formatting.None, settings), NJ.JsonConvert.SerializeObject(battlefield, NJ.Formatting.None, settings),
+                NJ.JsonConvert.SerializeObject(plan, NJ.Formatting.None, settings) };
+        }
+
+        /// <summary>
+        /// A scripted mission's three configs from the game's own copy of its canvas. Unlike a map recipe it names entries by their
+        /// place in a list, so on another version of that mission it could change the wrong thing: then it is not built at all.
+        /// </summary>
+        static void BuildFromPatch(Map m)
+        {
+            var canvas = GameMap(m.Patch.Canvas);
+            var print = MapBuilder.Fingerprint(canvas);
+            Diag.Log(m.Id + ": fingerprint of the game's mission " + m.Patch.Canvas + " is " + print);
+            if (m.Patch.Expect != print)
+            {
+                throw new RecipeException("the game's mission '" + m.Patch.Canvas + "' differs from the version this mission was made for (a game update?). It needs an updated download");
+            }
+
+            var made = m.Patch.Apply(canvas);
+            m.ScenarioJson = made[0];
+            m.BattlefieldJson = made[1];
+            m.BattlePlanJson = made[2];
+            Diag.Log("built " + m.Id + " from " + m.Patch.Canvas);
+            WriteBuilt(m, "scenario.json", made[0]);
+            WriteBuilt(m, "battlefield.json", made[1]);
+            WriteBuilt(m, "battleplan.json", made[2]);
+        }
+
+        /// <summary>Builds a recipe map's three configs (as JSON text) from the game's own copy of the source map.</summary>
+        static void BuildFromRecipe(Map m)
+        {
+            var r = m.Recipe;
+            var texts = GameMap(r.Source);
+            string s = texts[0], b = texts[1], p = texts[2];
             CheckFingerprint(m, "map data", r.ExpectConfigs, MapBuilder.Fingerprint(s, b, p));
             MapBuilder.BuildConfigs(r, s, b, p, out var scenarioJson, out var battlefieldJson, out var planJson);
             m.ScenarioJson = scenarioJson;
@@ -479,15 +512,19 @@ namespace DoW4CustomMaps
                 var id = Path.GetFileName(dir);
                 try
                 {
-                    var m = new Map
+                    var m = new Map { Id = id, Title = id, Description = "" };
+                    var patch = Path.Combine(dir, "patch.json");
+                    if (File.Exists(patch))
                     {
-                        Id = id,
-                        ScenarioJson = File.ReadAllText(Path.Combine(dir, "scenario.json")),
-                        BattlefieldJson = File.ReadAllText(Path.Combine(dir, "battlefield.json")),
-                        BattlePlanJson = File.ReadAllText(Path.Combine(dir, "battleplan.json")),
-                        Title = id,
-                        Description = "",
-                    };
+                        m.Patch = MissionPatch.Parse(File.ReadAllText(patch));
+                    }
+                    else
+                    {
+                        m.ScenarioJson = File.ReadAllText(Path.Combine(dir, "scenario.json"));
+                        m.BattlefieldJson = File.ReadAllText(Path.Combine(dir, "battlefield.json"));
+                        m.BattlePlanJson = File.ReadAllText(Path.Combine(dir, "battleplan.json"));
+                    }
+
                     var metaPath = Path.Combine(dir, "meta.json");
                     if (File.Exists(metaPath))
                     {
@@ -530,8 +567,8 @@ namespace DoW4CustomMaps
                         }
                     }
 
-                    Diag.Log("pack found: " + id + " (" + m.ScenarioJson.Length + " / " + m.BattlefieldJson.Length + " / "
-                        + m.BattlePlanJson.Length + " chars)");
+                    Diag.Log("pack found: " + id + (m.Patch != null ? " (changes to " + m.Patch.Canvas + ")" : " (" + m.ScenarioJson.Length
+                        + " / " + m.BattlefieldJson.Length + " / " + m.BattlePlanJson.Length + " chars)"));
                 }
                 catch (Exception e)
                 {
@@ -573,6 +610,10 @@ namespace DoW4CustomMaps
                 {
                     BuildFromRecipe(m);
                 }
+                else if (m.Patch != null && m.ScenarioJson == null)
+                {
+                    BuildFromPatch(m);
+                }
 
                 var settings = BattleSerializationUtil.SerializerSettings;
                 m.Scenario = NJ.JsonConvert.DeserializeObject(m.ScenarioJson, Il2CppType.Of<ScenarioConfig>(), settings).Cast<ScenarioConfig>();
@@ -613,7 +654,7 @@ namespace DoW4CustomMaps
             }
             catch (Exception e)
             {
-                Fail(m, m.Recipe != null && m.ScenarioJson == null ? "applying the recipe" : "loading", e);
+                Fail(m, m.Recipe != null && m.ScenarioJson == null ? "applying the recipe" : m.Patch != null && m.ScenarioJson == null ? "building the mission" : "loading", e);
                 return false;
             }
         }
