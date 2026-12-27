@@ -298,7 +298,7 @@ namespace DoW4AutoPlay
         }
 
         static double _nextGroups;
-        static string _groupsLook;
+        static string _groupsLook, _varsLook;
 
         /// <summary>Missions: which named script groups still have members (what "group is dead" conditions look at).</summary>
         static void StepGroups(double now)
@@ -326,6 +326,24 @@ namespace DoW4AutoPlay
                     {
                         look += " " + g.Identifier + "=" + g.MemberEntityIds.Count;
                     }
+                }
+
+                var vars = "";
+                var all = plan.GetAllGlobalVariables(); // the starting values; the running ones only by name
+                for (var i = 0; all != null && i < all.Count; i++)
+                {
+                    var id = all[i]?.Identifier;
+                    if (id == null || all[i].SUID < 1000000 || !plan.TryGetGlobalVarialbe(id, out var v) || v?.Value == null) continue;
+                    var b = v.Value.TryCast<KingArt.BattleLib.BattlePlan.BooleanScriptingVariableValue>();
+                    var n = v.Value.TryCast<KingArt.BattleLib.BattlePlan.IntScriptingVariableValue>();
+                    if (b != null && b.Value) vars += " " + id;
+                    if (n != null) vars += " " + id + "=" + n.Value;
+                }
+
+                if (vars != _varsLook)
+                {
+                    _varsLook = vars;
+                    Note("variables:" + vars);
                 }
 
                 if (look != _groupsLook && look.Length > 0 && look.Length < 600)
