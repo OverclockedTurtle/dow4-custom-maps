@@ -1620,6 +1620,12 @@ namespace DoW4AutoPlay
                             Note("screen: " + (_lastScreen ?? "(none)") + " -> " + current + " at " + Math.Round(now - _phaseStart) + " s of play");
                             _endingSince = current == "IngameSequence" ? now : -1;
                             _lastScreen = current;
+                            // after the last mission: credits, then the main menu; nothing more will happen
+                            if (Campaign != null && _missionsDone > 0 && current == "MainMenu")
+                            {
+                                Go(Phase.Quitting, "the campaign is over after " + _missionsDone + " missions");
+                                break;
+                            }
                         }
                     }
 
