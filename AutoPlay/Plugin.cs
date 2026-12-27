@@ -32,6 +32,7 @@ namespace DoW4AutoPlay
     ///                              and quit without playing
     ///     "seconds": 120,          how long to let the match run before quitting (0 = until told to quit)
     ///     "maxSeconds": 1800,      hard limit for the whole run; the game is closed when it is reached
+    ///     "endingGrace": 25,       a cutscene longer than this counts as the end of the match (own missions have long ones)
     ///     "untilFinished": true,   quit 25 s after the game decides the match (logged as "finished: ..."), if that
     ///                              comes before "seconds" are up
     ///     "shotEvery": 20,         seconds between screenshots (0 = none)
@@ -110,6 +111,7 @@ namespace DoW4AutoPlay
                 Run.ViewsAt = r.TryGetProperty("viewsAt", out var va) ? va.GetDouble() : 20;
                 Run.EditorAt = r.TryGetProperty("editor", out var ed) ? ed.GetDouble() : -1;
                 Run.UntilFinished = r.TryGetProperty("untilFinished", out var uf) && uf.GetBoolean();
+                Run.EndingGrace = r.TryGetProperty("endingGrace", out var eg) ? eg.GetDouble() : 25;
                 Run.EditorSave = r.TryGetProperty("editorSave", out var es) && es.GetBoolean();
                 Run.EditorClose = r.TryGetProperty("editorClose", out var ec) && ec.GetBoolean();
                 Run.EditorEdit = r.TryGetProperty("editorEdit", out var ee) && ee.GetBoolean();
@@ -357,6 +359,7 @@ namespace DoW4AutoPlay
             }
         }
         internal static double Seconds, MaxSeconds, ShotEvery, ViewsAt, EditorAt = -1;
+        internal static double EndingGrace = 25;
         internal static bool EditorSave, EditorClose, EditorEdit, UntilFinished, TickStatsWanted, Fast;
         internal static double Speed = 1;
         static double _finishedAt = -1;
@@ -1604,10 +1607,10 @@ namespace DoW4AutoPlay
 
                     // a pack's match can end without ever showing the result screen (Eldar, at any speed): the
                     // game's outcome line is in Player.log by then
-                    if (UntilFinished && _finishedAt < 0 && _endingSince > 0 && now - _endingSince > 25)
+                    if (UntilFinished && _finishedAt < 0 && _endingSince > 0 && now - _endingSince > EndingGrace)
                     {
                         _finishedAt = now;
-                        Note("no result screen 25 s after the end of the match: taking it as finished");
+                        Note("no result screen " + EndingGrace + " s after the end of the match: taking it as finished");
                     }
 
                     if (UntilFinished && _finishedAt > 0 && now - _finishedAt > Pause(25, 8))
