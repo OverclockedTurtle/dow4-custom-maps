@@ -1,0 +1,60 @@
+using System;
+using System.IO;
+using System.Text;
+using BepInEx;
+using BepInEx.Logging;
+using BepInEx.Unity.IL2CPP;
+using HarmonyLib;
+using KingArt.Localization.Internal.Text;
+
+namespace DoW4TextDump
+{
+    /// <summary>
+    /// One-shot text dump: every text key of the language the game runs in, with its text, to
+    /// BepInEx/dumps/TextDump/texts.tsv (key, tab, text with \n and \t escaped). Written the first time the game asks
+    /// for a text after its table is filled; reads the table only, changes nothing. Then idle. Game data: never publish.
+    /// </summary>
+    [BepInPlugin("local.dow4.textdump", "DoW4 Text Dump", "0.1.0")]
+    public sealed class Plugin : BasePlugin
+    {
+        internal static ManualLogSource L;
+        static int _best;
+        static int _asked;
+
+        public override void Load()
+        {
+            L = Log;
+            new Harmony("local.dow4.textdump").Patch(AccessTools.Method(typeof(LocalizationTextManager), "LocalizeString"),
+                postfix: new HarmonyMethod(typeof(Plugin), nameof(Asked)));
+            L.LogInfo("text dump armed");
+        }
+
+        public static void Asked(LocalizationTextManager __instance)
+        {
+            // the table can still grow while the game starts: look again now and then, write when there is more
+            if (_asked++ % 200 != 0) return;
+            try
+            {
+                var t = __instance._baseTable;
+                int n = t == null ? 0 : t.Count;
+                if (n <= _best) return;
+                _best = n;
+                var dir = Path.Combine(Paths.BepInExRootPath, "dumps", "TextDump");
+                Directory.CreateDirectory(dir);
+                using var w = new StreamWriter(Path.Combine(dir, "texts.tsv"), false, new UTF8Encoding(false));
+                foreach (var e in t)
+                {
+                    var text = e.Value?.LocalizedText ?? "";
+                    w.Write(e.Key + "\t" + text.Replace("\\", "\\\\").Replace("\r", "").Replace("\n", "\\n").Replace("\t", "\\t") + "\n");
+                }
+
+                L.LogInfo($"text dump: {n} texts written");
+            }
+            catch (Exception x)
+            {
+                L.LogError("text dump: " + x);
+                _best = int.MaxValue;
+            }
+        }
+    }
+}
