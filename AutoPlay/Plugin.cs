@@ -30,6 +30,7 @@ namespace DoW4AutoPlay
     ///     "campaign": "campaign_x",  start this campaign from the campaign screen and press Continue on result screens
     ///     "start": true,           lobby mode: false = open the lobby screen, screenshot it (shots/lobby.png)
     ///                              and quit without playing
+    ///     "holdLobby": 40,         lobby mode without "fast": seconds to stay in the lobby before that (at least 4)
     ///     "seconds": 120,          how long to let the match run before quitting (0 = until told to quit)
     ///     "maxSeconds": 1800,      hard limit for the whole run; the game is closed when it is reached
     ///     "endingGrace": 25,       a cutscene longer than this counts as the end of the match (own missions have long ones)
@@ -100,6 +101,7 @@ namespace DoW4AutoPlay
                 Run.Lobby = r.TryGetProperty("mode", out var mode) && mode.GetString() == "lobby";
                 Run.Campaign = r.TryGetProperty("campaign", out var camp) ? camp.GetString() : null;
                 Run.StartMatch = !r.TryGetProperty("start", out var st) || st.GetBoolean();
+                Run.HoldLobby = r.TryGetProperty("holdLobby", out var hl) ? hl.GetInt32() : 0;
                 if (r.TryGetProperty("difficulty", out var diffs))
                 {
                     foreach (var d in diffs.EnumerateObject())
@@ -533,6 +535,7 @@ namespace DoW4AutoPlay
         enum Phase { WaitService, WaitMenu, Settle, LobbySetup, LobbyReady, Starting, Running, Quitting }
 
         internal static bool Lobby, StartMatch = true;
+        internal static int HoldLobby;
         static int _lobbyStep;
         internal static readonly Dictionary<int, int> Difficulty = new Dictionary<int, int>();
         static bool _sawSpawn;
@@ -1535,7 +1538,7 @@ namespace DoW4AutoPlay
                     // alike; waiting 30 s for them changed nothing): nothing to wait for. A plugin that changes a slot
                     // when its row is made (the faction packs' LobbySlots) then acts after the start was asked, so a
                     // pack must sit on a slot whose own faction is its donor, or the match crashes while loading.
-                    if (Fast ? !LobbySettled(now) && now - _phaseStart < (_lobbyLook == null ? 1 : 15) : now - _phaseStart < 4)
+                    if (Fast ? !LobbySettled(now) && now - _phaseStart < (_lobbyLook == null ? 1 : 15) : now - _phaseStart < Math.Max(4, HoldLobby))
                     {
                         return;
                     }
